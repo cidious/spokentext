@@ -82,9 +82,12 @@ class AppController:
         """Continuously update partial transcript once speech begins."""
         min_partial_samples = int(0.6 * self.recorder.sample_rate)
         min_commit_samples = int(0.35 * self.recorder.sample_rate)
+        partial_interval_seconds = 0.45
+        loop_sleep_seconds = 0.08
+        last_partial_transcribe = 0.0
         while not self._stop_worker.is_set():
             if not self.recorder.speech_started:
-                time.sleep(0.08)
+                time.sleep(loop_sleep_seconds)
                 continue
 
             timeout = float(self.config.silence_timeout_seconds)
@@ -98,17 +101,24 @@ class AppController:
                         if suffix:
                             self.injector.append_text(suffix)
                 self.recorder.reset_utterance()
-                time.sleep(0.08)
+                last_partial_transcribe = 0.0
+                time.sleep(loop_sleep_seconds)
+                continue
+
+            now = time.monotonic()
+            if (now - last_partial_transcribe) < partial_interval_seconds:
+                time.sleep(loop_sleep_seconds)
                 continue
 
             audio = self.recorder.snapshot()
             if audio.size < min_partial_samples:
-                time.sleep(0.15)
+                time.sleep(loop_sleep_seconds)
                 continue
             text = self.transcriber.transcribe(audio).text
+            last_partial_transcribe = now
             if text:
                 self.injector.update_partial(text)
-            time.sleep(0.85)
+            time.sleep(loop_sleep_seconds)
 
     def open_settings(self) -> None:
         """Show settings dialog and restart components that depend on config."""

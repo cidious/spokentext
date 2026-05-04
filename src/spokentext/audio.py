@@ -27,6 +27,11 @@ class AudioRecorder:
         self._stream = None
         self.speech_started = False
         self.last_voice_activity_monotonic = 0.0
+        self.noise_floor_rms = max(rms_threshold * 0.5, 1e-4)
+        self.noise_floor_alpha = 0.03
+        self.noise_floor_multiplier = 2.6
+        self.min_voiced_chunks = 2
+        self._voiced_streak = 0
 
     def start(self, device_name: str = "default") -> None:
         """Start microphone stream."""
@@ -35,6 +40,8 @@ class AudioRecorder:
 
         self.speech_started = False
         self.last_voice_activity_monotonic = 0.0
+        self.noise_floor_rms = max(self.rms_threshold * 0.5, 1e-4)
+        self._voiced_streak = 0
         with self._lock:
             self._chunks.clear()
             self._chunk_samples = 0
@@ -43,10 +50,7 @@ class AudioRecorder:
             if status:
                 return
             chunk = np.copy(indata[:, 0])
-            rms = float(np.sqrt(np.mean(np.square(chunk)))) if len(chunk) else 0.0
-            if rms >= self.rms_threshold:
-                self.speech_started = True
-                self.last_voice_activity_monotonic = time.monotonic()
+            self._process_chunk(chunk, observed_at=time.monotonic())
             with self._lock:
                 self._chunks.append(chunk)
                 self._chunk_samples += frames
@@ -87,12 +91,37 @@ class AudioRecorder:
             self._chunk_samples = 0
         self.speech_started = False
         self.last_voice_activity_monotonic = 0.0
+        self.noise_floor_rms = max(self.rms_threshold * 0.5, 1e-4)
+        self._voiced_streak = 0
 
     def has_recent_voice_activity(self, within_seconds: float) -> bool:
         """Return True when speech energy was observed within the configured window."""
         if self.last_voice_activity_monotonic <= 0.0:
             return False
         return (time.monotonic() - self.last_voice_activity_monotonic) <= within_seconds
+
+    def _process_chunk(self, chunk: np.ndarray, observed_at: float) -> None:
+        """Update speech activity state from a single audio chunk."""
+        rms = self._rms(chunk)
+        threshold = max(self.rms_threshold, self.noise_floor_rms * self.noise_floor_multiplier)
+        if rms >= threshold:
+            self._voiced_streak += 1
+            if self._voiced_streak >= self.min_voiced_chunks:
+                self.speech_started = True
+                self.last_voice_activity_monotonic = observed_at
+            return
+
+        self._voiced_streak = 0
+        alpha = self.noise_floor_alpha
+        self.noise_floor_rms = ((1.0 - alpha) * self.noise_floor_rms) + (alpha * rms)
+        self.noise_floor_rms = max(self.noise_floor_rms, 1e-4)
+
+    @staticmethod
+    def _rms(chunk: np.ndarray) -> float:
+        """Compute RMS for a mono chunk."""
+        if len(chunk) == 0:
+            return 0.0
+        return float(np.sqrt(np.mean(np.square(chunk))))
 
 
 def list_input_devices() -> list[str]:
