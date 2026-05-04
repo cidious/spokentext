@@ -21,6 +21,12 @@ HOTKEY_CHOICES: dict[str, str] = {
     "double_alt_right": "Double Right Alt",
 }
 
+SILENCE_ENDPOINT_ACTION_CHOICES: dict[str, str] = {
+    "commit-and-continue": "Commit and continue",
+    "commit-and-add-space": "Commit and add space",
+    "commit-and-add-newline": "Commit and add newline",
+}
+
 MODEL_CHOICES = ["tiny", "base", "small", "medium", "large-v3"]
 
 
@@ -35,6 +41,7 @@ class AppConfig:
     language: str = "auto"
     speech_rms_threshold: float = 0.012
     silence_timeout_seconds: float = 1.0
+    silence_endpoint_action: str = "commit-and-continue"
 
     @classmethod
     def load(cls) -> "AppConfig":
@@ -58,6 +65,8 @@ class AppConfig:
         # Migrate legacy default that forced English and caused translation-like output.
         if normalized.get("language") == "en":
             normalized["language"] = "auto"
+        if normalized.get("silence_endpoint_action") not in SILENCE_ENDPOINT_ACTION_CHOICES:
+            normalized["silence_endpoint_action"] = "commit-and-continue"
         config = cls(**normalized)
         config.save()
         return config

@@ -77,7 +77,7 @@ sudo apt-get install -y xdotool wtype wl-clipboard
 - Live loop behavior (`src/spokentext/app_controller.py`):
   - uses rolling audio snapshots for partial updates,
   - applies silence segmentation using `silence_timeout_seconds`,
-  - commits final text on silence and resets buffer with `AudioRecorder.reset_utterance()`.
+  - commits final text on silence, applies `silence_endpoint_action`, and resets buffer with `AudioRecorder.reset_utterance()`.
 - Anti-hallucination filtering lives in `src/spokentext/asr.py` (`AntiHallucinationPolicy`).
 - Text replacement is idempotent in `TextInjector.update_partial()` to avoid erase/retype churn in silence.
 

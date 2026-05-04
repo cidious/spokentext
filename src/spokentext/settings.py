@@ -16,7 +16,12 @@ from PySide6.QtWidgets import (
 )
 
 from spokentext.audio import list_input_devices
-from spokentext.config import HOTKEY_CHOICES, MODEL_CHOICES, AppConfig
+from spokentext.config import (
+    HOTKEY_CHOICES,
+    MODEL_CHOICES,
+    SILENCE_ENDPOINT_ACTION_CHOICES,
+    AppConfig,
+)
 
 
 class SettingsDialog(QDialog):
@@ -53,11 +58,18 @@ class SettingsDialog(QDialog):
         self.silence_timeout_spin.setSuffix(" seconds")
         self.silence_timeout_spin.setValue(float(config.silence_timeout_seconds))
 
+        self.endpoint_action_combo = QComboBox()
+        for code, label in SILENCE_ENDPOINT_ACTION_CHOICES.items():
+            self.endpoint_action_combo.addItem(label, code)
+        endpoint_action_index = self.endpoint_action_combo.findData(config.silence_endpoint_action)
+        self.endpoint_action_combo.setCurrentIndex(max(endpoint_action_index, 0))
+
         form = QFormLayout()
         form.addRow("Model size", self.model_combo)
         form.addRow("Audio input device", self.device_combo)
         form.addRow("Global hotkey", self.hotkey_combo)
         form.addRow("Silence Timeout", self.silence_timeout_spin)
+        form.addRow("Silence endpoint action", self.endpoint_action_combo)
         form.addRow("", self.copy_checkbox)
 
         buttons = QHBoxLayout()
@@ -83,5 +95,6 @@ class SettingsDialog(QDialog):
             hotkey_mode=str(self.hotkey_combo.currentData()),
             always_copy_to_clipboard=self.copy_checkbox.isChecked(),
             silence_timeout_seconds=float(self.silence_timeout_spin.value()),
+            silence_endpoint_action=str(self.endpoint_action_combo.currentData()),
         )
 

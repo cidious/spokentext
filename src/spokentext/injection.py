@@ -46,6 +46,31 @@ class TextInjector:
             pyperclip.copy(final_text)
         self._last_partial = ""
 
+    def append_text(self, text: str) -> None:
+        """Append extra text without touching partial replacement state."""
+        if not text:
+            return
+        if text == " ":
+            self._press_key("space")
+            return
+        if text == "\n":
+            self._press_key("Return")
+            return
+        self._type_text(text)
+
+    def _press_key(self, key_name: str) -> None:
+        """Press a single key in the focused input target."""
+        session = self._session_type()
+        if session == "x11" and _has_cmd("xdotool"):
+            subprocess.run(["xdotool", "key", key_name], check=False)
+            return
+        if session == "wayland" and _has_cmd("wtype"):
+            subprocess.run(["wtype", "-k", key_name], check=False)
+            return
+
+        fallback = " " if key_name.lower() == "space" else "\n"
+        self._type_text(fallback)
+
     def _session_type(self) -> str:
         if os.getenv("WAYLAND_DISPLAY"):
             return "wayland"

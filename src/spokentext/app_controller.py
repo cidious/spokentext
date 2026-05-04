@@ -16,6 +16,16 @@ from spokentext.settings import SettingsDialog
 from spokentext.tray import TrayController
 
 
+def endpoint_suffix_for_action(action: str) -> str:
+    """Map configured silence endpoint action to text appended after commit."""
+    mapping = {
+        "commit-and-continue": "",
+        "commit-and-add-space": " ",
+        "commit-and-add-newline": "\n",
+    }
+    return mapping.get(action, "")
+
+
 class AppController:
     """Wire hotkeys, recording, ASR, injection, and settings together."""
 
@@ -84,6 +94,9 @@ class AppController:
                     final_text = self.transcriber.transcribe(audio).text
                     if final_text:
                         self.injector.commit(final_text)
+                        suffix = endpoint_suffix_for_action(self.config.silence_endpoint_action)
+                        if suffix:
+                            self.injector.append_text(suffix)
                 self.recorder.reset_utterance()
                 time.sleep(0.08)
                 continue

@@ -22,6 +22,7 @@ Offline Linux tray dictation app inspired by Vocalinux and similar UX patterns f
   - audio input device
   - global hotkey selector
   - silence timeout (default: 1.0 seconds)
+  - silence endpoint action: commit-and-continue / commit-and-add-space / commit-and-add-newline
   - always copy final transcript to clipboard
 
 See `docs/FEATURE_RESEARCH.md` for product and engine research notes.
