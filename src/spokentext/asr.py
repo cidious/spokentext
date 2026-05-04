@@ -1,0 +1,91 @@
+"""Whisper transcription and anti-hallucination policy."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+import numpy as np
+
+from spokentext.models import ASRResult, SegmentMeta
+
+
+@dataclass(slots=True)
+class AntiHallucinationPolicy:
+    """Apply conservative rules so only spoken text is emitted."""
+
+    min_avg_logprob: float = -1.0
+    max_no_speech_prob: float = 0.55
+    max_compression_ratio: float = 2.3
+
+    def accept_segment(self, segment: SegmentMeta) -> bool:
+        """Keep only likely spoken segments based on confidence and metadata."""
+        if not segment.text.strip():
+            return False
+        if segment.avg_logprob is not None and segment.avg_logprob < self.min_avg_logprob:
+            return False
+        if segment.no_speech_prob is not None and segment.no_speech_prob > self.max_no_speech_prob:
+            return False
+        if segment.compression_ratio is not None and segment.compression_ratio > self.max_compression_ratio:
+            return False
+        return True
+
+    def normalize_text(self, text: str) -> str:
+        """Trim artifacts and repeated punctuation often produced by hallucinations."""
+        cleaned = re.sub(r"\s+", " ", text).strip()
+        cleaned = re.sub(r"([!?.,])\1{2,}", r"\1", cleaned)
+        cleaned = re.sub(r"\b(\w+)(\s+\1){3,}\b", r"\1", cleaned, flags=re.IGNORECASE)
+        return cleaned
+
+    def filter_result(self, result: ASRResult) -> ASRResult:
+        """Filter segments and return cleaned aggregate text."""
+        kept = [segment for segment in result.segments if self.accept_segment(segment)]
+        text = " ".join(segment.text.strip() for segment in kept)
+        return ASRResult(text=self.normalize_text(text), segments=kept)
+
+
+class WhisperTranscriber:
+    """Thin wrapper around faster-whisper with strict decode settings."""
+
+    def __init__(self, model_size: str = "large-v3", language: str | None = "auto") -> None:
+        from faster_whisper import WhisperModel
+
+        self.language = language or "auto"
+        self.policy = AntiHallucinationPolicy()
+        self.model = WhisperModel(model_size, device="auto", compute_type="auto")
+
+    def transcribe(self, audio: np.ndarray, sample_rate: int = 16_000) -> ASRResult:
+        """Transcribe mono float32 audio and return filtered text."""
+        if audio.size == 0:
+            return ASRResult(text="", segments=[])
+
+        language = None if self.language == "auto" else self.language
+        segments, _info = self.model.transcribe(
+            audio,
+            language=language,
+            task="transcribe",
+            beam_size=1,
+            best_of=1,
+            temperature=0.0,
+            condition_on_previous_text=False,
+            vad_filter=True,
+            no_speech_threshold=0.6,
+            compression_ratio_threshold=2.2,
+            log_prob_threshold=-1.2,
+            initial_prompt="Transcribe only spoken words that are audible.",
+        )
+
+        all_segments: list[SegmentMeta] = []
+        for segment in segments:
+            all_segments.append(
+                SegmentMeta(
+                    text=segment.text,
+                    avg_logprob=getattr(segment, "avg_logprob", None),
+                    no_speech_prob=getattr(segment, "no_speech_prob", None),
+                    compression_ratio=getattr(segment, "compression_ratio", None),
+                )
+            )
+
+        result = ASRResult(text=" ".join(segment.text for segment in all_segments), segments=all_segments)
+        return self.policy.filter_result(result)
+

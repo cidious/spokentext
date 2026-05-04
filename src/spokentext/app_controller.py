@@ -1,0 +1,130 @@
+"""Main application orchestration."""
+
+from __future__ import annotations
+
+import threading
+import time
+
+from PySide6.QtWidgets import QApplication
+
+from spokentext.asr import WhisperTranscriber
+from spokentext.audio import AudioRecorder
+from spokentext.config import AppConfig
+from spokentext.hotkeys import GlobalHotkeyListener
+from spokentext.injection import TextInjector
+from spokentext.settings import SettingsDialog
+from spokentext.tray import TrayController
+
+
+class AppController:
+    """Wire hotkeys, recording, ASR, injection, and settings together."""
+
+    def __init__(self, app: QApplication) -> None:
+        self.app = app
+        self.config = AppConfig.load()
+
+        self.tray = TrayController()
+        self.tray.start_stop_requested.connect(self.toggle_recording)
+        self.tray.settings_requested.connect(self.open_settings)
+        self.tray.quit_requested.connect(self.shutdown)
+
+        self.hotkeys = GlobalHotkeyListener(self.config.hotkey_mode, self.toggle_recording)
+        self.recorder = AudioRecorder(rms_threshold=self.config.speech_rms_threshold)
+        self.injector = TextInjector(always_copy_to_clipboard=self.config.always_copy_to_clipboard)
+        self.transcriber = WhisperTranscriber(model_size=self.config.model_size, language=self.config.language)
+
+        self._is_recording = False
+        self._worker: threading.Thread | None = None
+        self._stop_worker = threading.Event()
+
+    def start(self) -> None:
+        """Start tray + hotkey listener."""
+        self.tray.show()
+        self.hotkeys.start()
+
+    def toggle_recording(self) -> None:
+        """Start or stop a dictation session."""
+        if self._is_recording:
+            self._stop_recording()
+            return
+        self._start_recording()
+
+    def _start_recording(self) -> None:
+        self._is_recording = True
+        self.injector.begin_session()
+        self.tray.set_recording(True)
+        self.recorder.start(device_name=self.config.audio_device_name)
+        self._stop_worker.clear()
+        self._worker = threading.Thread(target=self._stream_loop, daemon=True)
+        self._worker.start()
+
+    def _stop_recording(self) -> None:
+        self._is_recording = False
+        self._stop_worker.set()
+        self.tray.set_recording(False)
+        audio = self.recorder.stop()
+
+        if self.recorder.speech_started and audio.size > int(0.35 * self.recorder.sample_rate):
+            final = self.transcriber.transcribe(audio).text
+            self.injector.commit(final)
+
+    def _stream_loop(self) -> None:
+        """Continuously update partial transcript once speech begins."""
+        min_partial_samples = int(0.6 * self.recorder.sample_rate)
+        min_commit_samples = int(0.35 * self.recorder.sample_rate)
+        while not self._stop_worker.is_set():
+            if not self.recorder.speech_started:
+                time.sleep(0.08)
+                continue
+
+            timeout = float(self.config.silence_timeout_seconds)
+            if not self.recorder.has_recent_voice_activity(timeout):
+                audio = self.recorder.snapshot()
+                if audio.size >= min_commit_samples:
+                    final_text = self.transcriber.transcribe(audio).text
+                    if final_text:
+                        self.injector.commit(final_text)
+                self.recorder.reset_utterance()
+                time.sleep(0.08)
+                continue
+
+            audio = self.recorder.snapshot()
+            if audio.size < min_partial_samples:
+                time.sleep(0.15)
+                continue
+            text = self.transcriber.transcribe(audio).text
+            if text:
+                self.injector.update_partial(text)
+            time.sleep(0.85)
+
+    def open_settings(self) -> None:
+        """Show settings dialog and restart components that depend on config."""
+        dialog = SettingsDialog(config=self.config)
+        if not dialog.exec():
+            return
+
+        new_config = dialog.updated_config()
+        new_config.save()
+
+        hotkey_changed = new_config.hotkey_mode != self.config.hotkey_mode
+        model_changed = new_config.model_size != self.config.model_size
+
+        self.config = new_config
+        self.injector.always_copy_to_clipboard = self.config.always_copy_to_clipboard
+
+        if hotkey_changed:
+            self.hotkeys.stop()
+            self.hotkeys = GlobalHotkeyListener(self.config.hotkey_mode, self.toggle_recording)
+            self.hotkeys.start()
+
+        if model_changed:
+            self.transcriber = WhisperTranscriber(model_size=self.config.model_size, language=self.config.language)
+
+    def shutdown(self) -> None:
+        """Best-effort graceful shutdown."""
+        if self._is_recording:
+            self._stop_recording()
+        self.hotkeys.stop()
+        self.tray.tray.hide()
+        self.app.quit()
+
