@@ -102,7 +102,14 @@ class AppController:
 
     def _prepare_transcriber_for_recording(self) -> None:
         """Ensure ASR model is loaded for an active recording session."""
-        self.transcriber.ensure_loaded()
+        show_loading = self.config.low_vram_mode and not self.transcriber.is_loaded
+        if show_loading:
+            self.tray.set_loading(True)
+        try:
+            self.transcriber.ensure_loaded()
+        finally:
+            if show_loading:
+                self.tray.set_loading(False)
 
     def _cleanup_transcriber_after_recording(self) -> None:
         """Release ASR model after recording when low-vRAM mode is enabled."""

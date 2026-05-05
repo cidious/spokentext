@@ -6,6 +6,7 @@ Offline Linux tray dictation app inspired by Vocalinux and similar UX patterns f
 
 - Python tray app (`PySide6`) with icon color state:
   - idle: blue
+  - model loading: yellow
   - recording: red
 - Global hotkey toggle with double-modifier modes:
   - Double Ctrl/Shift/Alt (any side)

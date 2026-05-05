@@ -23,12 +23,22 @@ class _FakeTranscriber:
     def __init__(self) -> None:
         self.ensure_loaded_calls = 0
         self.unload_calls = 0
+        self.is_loaded = False
 
     def ensure_loaded(self) -> None:
         self.ensure_loaded_calls += 1
+        self.is_loaded = True
 
     def unload_model(self) -> None:
         self.unload_calls += 1
+
+
+class _FakeTray:
+    def __init__(self) -> None:
+        self.loading_calls: list[bool] = []
+
+    def set_loading(self, is_loading: bool) -> None:
+        self.loading_calls.append(is_loading)
 
 
 class AppControllerSentenceEndpointTests(unittest.TestCase):
@@ -44,6 +54,7 @@ class AppControllerSentenceEndpointTests(unittest.TestCase):
         )
         controller.injector = _FakeInjector()
         controller.transcriber = _FakeTranscriber()
+        controller.tray = _FakeTray()
         controller._silence_suffix_already_inserted = False
         return controller
 
@@ -91,6 +102,21 @@ class AppControllerSentenceEndpointTests(unittest.TestCase):
         controller._prepare_transcriber_for_recording()
 
         self.assertEqual(controller.transcriber.ensure_loaded_calls, 1)
+
+    def test_prepare_transcriber_shows_loading_indicator_for_low_vram_cold_load(self) -> None:
+        controller = self._make_controller(low_vram_mode=True)
+
+        controller._prepare_transcriber_for_recording()
+
+        self.assertEqual(controller.tray.loading_calls, [True, False])
+
+    def test_prepare_transcriber_skips_loading_indicator_when_model_already_loaded(self) -> None:
+        controller = self._make_controller(low_vram_mode=True)
+        controller.transcriber.is_loaded = True
+
+        controller._prepare_transcriber_for_recording()
+
+        self.assertEqual(controller.tray.loading_calls, [])
 
     def test_cleanup_transcriber_unloads_only_in_low_vram_mode(self) -> None:
         low_vram_controller = self._make_controller(low_vram_mode=True)

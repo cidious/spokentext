@@ -29,6 +29,7 @@ class TrayController(QObject):
     def __init__(self) -> None:
         super().__init__()
         self.idle_icon = _colored_icon("#3d8bfd")
+        self.loading_icon = _colored_icon("#facc15")
         self.recording_icon = _colored_icon("#ef4444")
 
         self.tray = QSystemTrayIcon(self.idle_icon)
@@ -59,4 +60,13 @@ class TrayController(QObject):
         """Update icon color and action text."""
         self.tray.setIcon(self.recording_icon if is_recording else self.idle_icon)
         self.toggle_action.setText("Stop Recording" if is_recording else "Start Recording")
+
+    def set_loading(self, is_loading: bool) -> None:
+        """Temporarily show model-loading state before recording starts."""
+        if is_loading:
+            self.tray.setIcon(self.loading_icon)
+            self.toggle_action.setText("Loading model...")
+            return
+        if self.toggle_action.text() == "Loading model...":
+            self.toggle_action.setText("Start Recording")
 

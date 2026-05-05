@@ -80,6 +80,7 @@ sudo apt-get install -y xdotool wtype wl-clipboard
   - applies silence segmentation using `silence_timeout_seconds`,
   - commits final text on silence, applies `silence_endpoint_action`, and resets buffer with `AudioRecorder.reset_utterance()`.
 - Low vRAM mode (`AppConfig.low_vram_mode`) keeps the ASR model lazy-loaded: `WhisperTranscriber.ensure_loaded()` on recording start and `unload_model()` on stop.
+- In low vRAM mode, tray icon switches to yellow while model loading is in progress, then switches to red once recording is active.
 - Anti-hallucination filtering lives in `src/spokentext/asr.py` (`AntiHallucinationPolicy`).
 - Text replacement is idempotent in `TextInjector.update_partial()` to avoid erase/retype churn in silence.
 
