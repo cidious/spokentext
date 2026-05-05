@@ -7,6 +7,24 @@ import spokentext.config as config_module
 
 
 class AppConfigTests(unittest.TestCase):
+    def test_default_low_vram_mode_is_persisted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app_dir = Path(tmp) / "spokentext"
+            config_path = app_dir / "config.json"
+            old_app_dir = config_module.APP_DIR
+            old_config_path = config_module.CONFIG_PATH
+            try:
+                config_module.APP_DIR = app_dir
+                config_module.CONFIG_PATH = config_path
+
+                cfg = config_module.AppConfig.load()
+                self.assertFalse(cfg.low_vram_mode)
+                payload = json.loads(config_path.read_text(encoding="utf-8"))
+                self.assertFalse(payload["low_vram_mode"])
+            finally:
+                config_module.APP_DIR = old_app_dir
+                config_module.CONFIG_PATH = old_config_path
+
     def test_default_silence_timeout_is_persisted(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             app_dir = Path(tmp) / "spokentext"

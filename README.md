@@ -15,6 +15,7 @@ Offline Linux tray dictation app inspired by Vocalinux and similar UX patterns f
 - Whisper transcription (`faster-whisper`) starting at `large-v3`.
 - Automatic source-language detection (no forced English translation).
 - Live partial updates with on-the-fly correction (replaces previous partial text).
+- Automatic sentence-end commit for stable `.` / `!` / `?` endings while keeping the current unfinished fragment live-editable.
 - Focused text injection for X11/Wayland where supported.
 - Clipboard fallback for non-ASCII and compatibility cases.
 - Settings window:
@@ -23,6 +24,7 @@ Offline Linux tray dictation app inspired by Vocalinux and similar UX patterns f
   - global hotkey selector
   - silence timeout (default: 1.0 seconds)
   - silence endpoint action: commit-and-continue / commit-and-add-space / commit-and-add-newline
+  - low vRAM mode (load ASR model on record start, unload on stop)
   - always copy final transcript to clipboard
 
 See `docs/FEATURE_RESEARCH.md` for product and engine research notes.

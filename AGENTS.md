@@ -76,8 +76,10 @@ sudo apt-get install -y xdotool wtype wl-clipboard
 - Recording toggle: hotkey or tray action -> `AppController.toggle_recording()`.
 - Live loop behavior (`src/spokentext/app_controller.py`):
   - uses rolling audio snapshots for partial updates,
+  - auto-commits stable completed sentences via `src/spokentext/sentence_commit.py` while leaving the trailing fragment live-editable,
   - applies silence segmentation using `silence_timeout_seconds`,
   - commits final text on silence, applies `silence_endpoint_action`, and resets buffer with `AudioRecorder.reset_utterance()`.
+- Low vRAM mode (`AppConfig.low_vram_mode`) keeps the ASR model lazy-loaded: `WhisperTranscriber.ensure_loaded()` on recording start and `unload_model()` on stop.
 - Anti-hallucination filtering lives in `src/spokentext/asr.py` (`AntiHallucinationPolicy`).
 - Text replacement is idempotent in `TextInjector.update_partial()` to avoid erase/retype churn in silence.
 
@@ -85,8 +87,10 @@ sudo apt-get install -y xdotool wtype wl-clipboard
 
 - Tests are in `tests/` and currently use `unittest.TestCase` style.
 - Existing focused tests:
+  - `tests/test_app_controller.py` for silence endpoint and controller lifecycle helper behavior
   - `tests/test_hotkeys.py` for double-modifier detection timing and mapping
   - `tests/test_asr_policy.py` for hallucination filter behavior
+  - `tests/test_sentence_commit.py` for stable sentence-end auto-commit behavior
   - `tests/test_config.py` for persisted config defaults/migration behavior
 - For modules that rely on desktop/audio runtime (`PySide6`, `sounddevice`, `pynput`), prefer unit-testing pure logic paths and small helpers.
 
@@ -101,13 +105,16 @@ src/spokentext/
 ├── audio.py           # Input stream and rolling buffer utilities
 ├── asr.py             # faster-whisper wrapper + anti-hallucination policy
 ├── injection.py       # X11/Wayland typing and clipboard fallback
+├── sentence_commit.py # Stable sentence-boundary detection for early commit behavior
 ├── settings.py        # Settings dialog fields and persistence mapping
 ├── tray.py            # Tray icon/menu and recording state visuals
 └── models.py          # Shared dataclasses for ASR segment/result metadata
 
 tests/
+├── test_app_controller.py
 ├── test_hotkeys.py
 ├── test_asr_policy.py
+├── test_sentence_commit.py
 └── test_config.py
 ```
 

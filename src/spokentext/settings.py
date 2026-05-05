@@ -51,6 +51,9 @@ class SettingsDialog(QDialog):
         self.copy_checkbox = QCheckBox("Always copy final transcript to clipboard")
         self.copy_checkbox.setChecked(config.always_copy_to_clipboard)
 
+        self.low_vram_checkbox = QCheckBox("Low vRAM mode")
+        self.low_vram_checkbox.setChecked(config.low_vram_mode)
+
         self.silence_timeout_spin = QDoubleSpinBox()
         self.silence_timeout_spin.setRange(0.3, 5.0)
         self.silence_timeout_spin.setSingleStep(0.1)
@@ -70,6 +73,7 @@ class SettingsDialog(QDialog):
         form.addRow("Global hotkey", self.hotkey_combo)
         form.addRow("Silence Timeout", self.silence_timeout_spin)
         form.addRow("Silence endpoint action", self.endpoint_action_combo)
+        form.addRow("", self.low_vram_checkbox)
         form.addRow("", self.copy_checkbox)
 
         buttons = QHBoxLayout()
@@ -96,5 +100,6 @@ class SettingsDialog(QDialog):
             always_copy_to_clipboard=self.copy_checkbox.isChecked(),
             silence_timeout_seconds=float(self.silence_timeout_spin.value()),
             silence_endpoint_action=str(self.endpoint_action_combo.currentData()),
+            low_vram_mode=self.low_vram_checkbox.isChecked(),
         )
 

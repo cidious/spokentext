@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import re
 from dataclasses import dataclass
 
@@ -62,22 +63,53 @@ class AntiHallucinationPolicy:
 class WhisperTranscriber:
     """Thin wrapper around faster-whisper with strict decode settings."""
 
-    def __init__(self, model_size: str = "large-v3", language: str | None = "auto") -> None:
+    def __init__(
+        self,
+        model_size: str = "large-v3",
+        language: str | None = "auto",
+        lazy_load: bool = False,
+    ) -> None:
+        self.model_size = model_size
+        self.language = language or "auto"
+        self.lazy_load = lazy_load
+        self.policy = AntiHallucinationPolicy()
+        self._model = None
+        if not self.lazy_load:
+            self.ensure_loaded()
+
+    @property
+    def is_loaded(self) -> bool:
+        """Whether a Whisper model instance is currently in memory."""
+        return self._model is not None
+
+    def ensure_loaded(self) -> None:
+        """Load the model when missing."""
+        if self._model is not None:
+            return
         from faster_whisper import WhisperModel
 
-        self.language = language or "auto"
-        self.policy = AntiHallucinationPolicy()
-        self.model = WhisperModel(model_size, device="auto", compute_type="auto")
+        self._model = WhisperModel(self.model_size, device="auto", compute_type="auto")
+
+    def unload_model(self) -> None:
+        """Drop model reference so GPU/CPU memory can be reclaimed."""
+        if self._model is None:
+            return
+        self._model = None
+        gc.collect()
 
     def transcribe(self, audio: np.ndarray, sample_rate: int = 16_000) -> ASRResult:
         """Transcribe mono float32 audio and return filtered text."""
         if audio.size == 0:
             return ASRResult(text="", segments=[])
 
+        self.ensure_loaded()
         audio = _resample_audio(audio, input_rate=sample_rate, output_rate=16_000)
+        model = self._model
+        if model is None:
+            return ASRResult(text="", segments=[])
 
         language = None if self.language == "auto" else self.language
-        segments, _info = self.model.transcribe(
+        segments, _info = model.transcribe(
             audio,
             language=language,
             task="transcribe",

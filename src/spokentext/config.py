@@ -42,6 +42,7 @@ class AppConfig:
     speech_rms_threshold: float = 0.012
     silence_timeout_seconds: float = 1.0
     silence_endpoint_action: str = "commit-and-continue"
+    low_vram_mode: bool = False
 
     @classmethod
     def load(cls) -> "AppConfig":

@@ -12,6 +12,7 @@ from spokentext.audio import AudioRecorder
 from spokentext.config import AppConfig
 from spokentext.hotkeys import GlobalHotkeyListener
 from spokentext.injection import TextInjector
+from spokentext.sentence_commit import SentenceCommitDecision, SentenceCommitter
 from spokentext.settings import SettingsDialog
 from spokentext.tray import TrayController
 
@@ -41,11 +42,17 @@ class AppController:
         self.hotkeys = GlobalHotkeyListener(self.config.hotkey_mode, self.toggle_recording)
         self.recorder = AudioRecorder(rms_threshold=self.config.speech_rms_threshold)
         self.injector = TextInjector(always_copy_to_clipboard=self.config.always_copy_to_clipboard)
-        self.transcriber = WhisperTranscriber(model_size=self.config.model_size, language=self.config.language)
+        self.transcriber = WhisperTranscriber(
+            model_size=self.config.model_size,
+            language=self.config.language,
+            lazy_load=self.config.low_vram_mode,
+        )
+        self.sentence_committer = SentenceCommitter()
 
         self._is_recording = False
         self._worker: threading.Thread | None = None
         self._stop_worker = threading.Event()
+        self._silence_suffix_already_inserted = False
 
     def start(self) -> None:
         """Start tray + hotkey listener."""
@@ -66,6 +73,9 @@ class AppController:
 
     def _start_recording(self) -> None:
         self._is_recording = True
+        self._prepare_transcriber_for_recording()
+        self.sentence_committer.reset()
+        self._silence_suffix_already_inserted = False
         self.injector.begin_session()
         self.tray.set_recording(True)
         self.recorder.start(device_name=self.config.audio_device_name)
@@ -78,10 +88,26 @@ class AppController:
         self._stop_worker.set()
         self.tray.set_recording(False)
         audio = self.recorder.stop()
+        try:
+            if self.recorder.speech_started and audio.size > int(0.35 * self.recorder.sample_rate):
+                final = self.transcriber.transcribe(audio, sample_rate=self.recorder.sample_rate).text
+                remainder = self.sentence_committer.remaining_text(final)
+                if remainder:
+                    self.injector.commit(remainder)
+                    self._silence_suffix_already_inserted = False
+            self.sentence_committer.reset()
+            self._silence_suffix_already_inserted = False
+        finally:
+            self._cleanup_transcriber_after_recording()
 
-        if self.recorder.speech_started and audio.size > int(0.35 * self.recorder.sample_rate):
-            final = self.transcriber.transcribe(audio, sample_rate=self.recorder.sample_rate).text
-            self.injector.commit(final)
+    def _prepare_transcriber_for_recording(self) -> None:
+        """Ensure ASR model is loaded for an active recording session."""
+        self.transcriber.ensure_loaded()
+
+    def _cleanup_transcriber_after_recording(self) -> None:
+        """Release ASR model after recording when low-vRAM mode is enabled."""
+        if self.config.low_vram_mode:
+            self.transcriber.unload_model()
 
     def _stream_loop(self) -> None:
         """Continuously update partial transcript once speech begins."""
@@ -98,14 +124,18 @@ class AppController:
             timeout = float(self.config.silence_timeout_seconds)
             if not self.recorder.has_recent_voice_activity(timeout):
                 audio = self.recorder.snapshot()
+                committed_any = self.sentence_committer.has_committed_text
                 if audio.size >= min_commit_samples:
                     final_text = self.transcriber.transcribe(audio, sample_rate=self.recorder.sample_rate).text
-                    if final_text:
-                        self.injector.commit(final_text)
-                        suffix = endpoint_suffix_for_action(self.config.silence_endpoint_action)
-                        if suffix:
-                            self.injector.append_text(suffix)
+                    remainder = self.sentence_committer.remaining_text(final_text)
+                    if remainder:
+                        self.injector.commit(remainder)
+                        committed_any = True
+                        self._silence_suffix_already_inserted = False
+                self._append_configured_silence_suffix(committed_any)
                 self.recorder.reset_utterance()
+                self.sentence_committer.reset()
+                self._silence_suffix_already_inserted = False
                 last_partial_transcribe = 0.0
                 time.sleep(loop_sleep_seconds)
                 continue
@@ -122,8 +152,35 @@ class AppController:
             text = self.transcriber.transcribe(audio, sample_rate=self.recorder.sample_rate).text
             last_partial_transcribe = now
             if text:
-                self.injector.update_partial(text)
+                decision = self.sentence_committer.process_partial(text)
+                self._apply_sentence_commit_decision(decision)
             time.sleep(loop_sleep_seconds)
+
+    def _apply_sentence_commit_decision(self, decision: SentenceCommitDecision) -> None:
+        """Apply live sentence commit actions while preserving endpoint suffix behavior."""
+        if decision.commit_text:
+            self.injector.commit(decision.commit_text)
+            if decision.commit_separator:
+                self.injector.append_text(decision.commit_separator)
+                self._silence_suffix_already_inserted = False
+            elif not decision.partial_text and self.config.silence_endpoint_action == "commit-and-add-space":
+                self.injector.append_text(" ")
+                self._silence_suffix_already_inserted = True
+            else:
+                self._silence_suffix_already_inserted = False
+
+        if decision.partial_text:
+            self._silence_suffix_already_inserted = False
+            self.injector.update_partial(decision.partial_text)
+
+    def _append_configured_silence_suffix(self, committed_any: bool) -> None:
+        """Append the configured silence endpoint suffix unless it was already emitted."""
+        if not committed_any or self._silence_suffix_already_inserted:
+            return
+
+        suffix = endpoint_suffix_for_action(self.config.silence_endpoint_action)
+        if suffix:
+            self.injector.append_text(suffix)
 
     def open_settings(self) -> None:
         """Show settings dialog and restart components that depend on config."""
@@ -136,6 +193,7 @@ class AppController:
 
         hotkey_changed = new_config.hotkey_mode != self.config.hotkey_mode
         model_changed = new_config.model_size != self.config.model_size
+        low_vram_changed = new_config.low_vram_mode != self.config.low_vram_mode
 
         self.config = new_config
         self.injector.always_copy_to_clipboard = self.config.always_copy_to_clipboard
@@ -145,13 +203,19 @@ class AppController:
             self.hotkeys = GlobalHotkeyListener(self.config.hotkey_mode, self.toggle_recording)
             self.hotkeys.start()
 
-        if model_changed:
-            self.transcriber = WhisperTranscriber(model_size=self.config.model_size, language=self.config.language)
+        if model_changed or low_vram_changed:
+            self.transcriber.unload_model()
+            self.transcriber = WhisperTranscriber(
+                model_size=self.config.model_size,
+                language=self.config.language,
+                lazy_load=self.config.low_vram_mode,
+            )
 
     def shutdown(self) -> None:
         """Best-effort graceful shutdown."""
         if self._is_recording:
             self._stop_recording()
+        self.transcriber.unload_model()
         self.hotkeys.stop()
         self.tray.tray.hide()
         self.app.quit()
