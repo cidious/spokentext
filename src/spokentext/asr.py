@@ -10,6 +10,21 @@ import numpy as np
 from spokentext.models import ASRResult, SegmentMeta
 
 
+def _resample_audio(audio: np.ndarray, input_rate: int, output_rate: int = 16_000) -> np.ndarray:
+    """Resample mono audio with linear interpolation for Whisper input."""
+    if audio.size == 0 or input_rate == output_rate:
+        return audio.astype(np.float32, copy=False)
+
+    duration_seconds = audio.size / float(input_rate)
+    if duration_seconds <= 0:
+        return np.zeros(0, dtype=np.float32)
+
+    output_samples = max(1, int(round(duration_seconds * output_rate)))
+    old_x = np.linspace(0.0, duration_seconds, num=audio.size, endpoint=False)
+    new_x = np.linspace(0.0, duration_seconds, num=output_samples, endpoint=False)
+    return np.interp(new_x, old_x, audio).astype(np.float32, copy=False)
+
+
 @dataclass(slots=True)
 class AntiHallucinationPolicy:
     """Apply conservative rules so only spoken text is emitted."""
@@ -58,6 +73,8 @@ class WhisperTranscriber:
         """Transcribe mono float32 audio and return filtered text."""
         if audio.size == 0:
             return ASRResult(text="", segments=[])
+
+        audio = _resample_audio(audio, input_rate=sample_rate, output_rate=16_000)
 
         language = None if self.language == "auto" else self.language
         segments, _info = self.model.transcribe(

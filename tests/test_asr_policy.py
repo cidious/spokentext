@@ -1,7 +1,9 @@
 import unittest
 
 from spokentext.asr import AntiHallucinationPolicy
+from spokentext.asr import _resample_audio
 from spokentext.models import ASRResult, SegmentMeta
+import numpy as np
 
 
 class AntiHallucinationPolicyTests(unittest.TestCase):
@@ -22,6 +24,11 @@ class AntiHallucinationPolicyTests(unittest.TestCase):
         )
         filtered = policy.filter_result(result)
         self.assertEqual(filtered.text, "hello !")
+
+    def test_resample_audio_changes_length_for_non_16k_input(self) -> None:
+        one_second_48k = np.ones(48_000, dtype=np.float32)
+        resampled = _resample_audio(one_second_48k, input_rate=48_000, output_rate=16_000)
+        self.assertEqual(resampled.shape[0], 16_000)
 
 
 if __name__ == "__main__":

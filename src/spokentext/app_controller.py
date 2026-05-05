@@ -57,7 +57,12 @@ class AppController:
         if self._is_recording:
             self._stop_recording()
             return
-        self._start_recording()
+        try:
+            self._start_recording()
+        except Exception as exc:
+            self._is_recording = False
+            self.tray.set_recording(False)
+            self.tray.tray.showMessage("SpokenText", f"Failed to start recording: {exc}")
 
     def _start_recording(self) -> None:
         self._is_recording = True
@@ -75,7 +80,7 @@ class AppController:
         audio = self.recorder.stop()
 
         if self.recorder.speech_started and audio.size > int(0.35 * self.recorder.sample_rate):
-            final = self.transcriber.transcribe(audio).text
+            final = self.transcriber.transcribe(audio, sample_rate=self.recorder.sample_rate).text
             self.injector.commit(final)
 
     def _stream_loop(self) -> None:
@@ -94,7 +99,7 @@ class AppController:
             if not self.recorder.has_recent_voice_activity(timeout):
                 audio = self.recorder.snapshot()
                 if audio.size >= min_commit_samples:
-                    final_text = self.transcriber.transcribe(audio).text
+                    final_text = self.transcriber.transcribe(audio, sample_rate=self.recorder.sample_rate).text
                     if final_text:
                         self.injector.commit(final_text)
                         suffix = endpoint_suffix_for_action(self.config.silence_endpoint_action)
@@ -114,7 +119,7 @@ class AppController:
             if audio.size < min_partial_samples:
                 time.sleep(loop_sleep_seconds)
                 continue
-            text = self.transcriber.transcribe(audio).text
+            text = self.transcriber.transcribe(audio, sample_rate=self.recorder.sample_rate).text
             last_partial_transcribe = now
             if text:
                 self.injector.update_partial(text)

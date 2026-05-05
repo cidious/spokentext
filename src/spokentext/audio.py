@@ -18,7 +18,9 @@ class AudioRecorder:
     """Capture mono float audio and track whether speech has started."""
 
     def __init__(self, sample_rate: int = 16_000, max_seconds: int = 120, rms_threshold: float = 0.012):
+        self.target_sample_rate = sample_rate
         self.sample_rate = sample_rate
+        self.max_seconds = max_seconds
         self.max_samples = max_seconds * sample_rate
         self.rms_threshold = rms_threshold
         self._chunks: deque[np.ndarray] = deque()
@@ -59,6 +61,23 @@ class AudioRecorder:
                     self._chunk_samples -= len(removed)
 
         device = None if device_name == "default" else device_name
+        chosen_sample_rate = self.target_sample_rate
+
+        if device is not None:
+            try:
+                sd.check_input_settings(
+                    device=device,
+                    samplerate=chosen_sample_rate,
+                    channels=1,
+                    dtype="float32",
+                )
+            except Exception:
+                info = sd.query_devices(device, "input")
+                fallback_rate = float(info.get("default_samplerate", chosen_sample_rate))
+                chosen_sample_rate = int(max(fallback_rate, 8_000))
+
+        self.sample_rate = int(chosen_sample_rate)
+        self.max_samples = self.max_seconds * self.sample_rate
         self._stream = sd.InputStream(
             samplerate=self.sample_rate,
             channels=1,
